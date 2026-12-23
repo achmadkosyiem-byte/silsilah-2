@@ -809,12 +809,27 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Silsilah Keluarga server running on http://0.0.0.0:${PORT}`);
+  });
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(
+        `[Silsilah ERROR] Port ${PORT} sudah dipakai aplikasi lain. Ubah PORT di .env atau di pengaturan Node Project aaPanel.`
+      );
+    } else if (err.code === 'EACCES') {
+      console.error(
+        `[Silsilah ERROR] Tidak ada izin untuk menggunakan port ${PORT}. Gunakan port di atas 1024 (contoh: 2400).`
+      );
+    } else {
+      console.error('[Silsilah ERROR] Server gagal dijalankan:', err);
+    }
+    process.exit(1);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  console.error('[Silsilah ERROR] Failed to start server:', err);
   process.exit(1);
 });
