@@ -13,11 +13,10 @@ Platform web silsilah keluarga besar modern dengan penelusuran dua arah (leluhur
    - `SESSION_SECRET="ganti_dengan_string_acak_panjang_minimal_32_karakter"`
 4. Di **aaPanel → Website → Node Project → Add Node Project**:
    - **Project Dir**: `/www/wwwroot/silsilah-keluarga`
-   - **Startup Opt**: `start` (`node server.js`)
+   - **Startup Opt**: `start` (`node boot.mjs`) — otomatis memasang dependensi & membangun `dist/` + `server.js` saat pertama kali dijalankan
    - **Port**: `2400`
    - **Node Version**: `v20.x` atau `v22.x`
-   - Klik **Module → One-Click Install** untuk memasang dependensi.
-   - Jika folder `dist/` dan `server.js` belum ada, jalankan script **`build`** (`npm run build`) sekali.
+   - Klik **Start** (tunggu ±15–30 detik pada start pertama untuk proses build otomatis).
 5. Di **Cloudflare Zero Trust Dashboard → Networks → Tunnels → Public Hostname**:
    - **Subdomain**: `silsilah` (sesuaikan)
    - **Service Type**: `HTTP`
