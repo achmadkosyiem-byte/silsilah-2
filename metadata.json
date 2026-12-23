@@ -1,0 +1,6 @@
+{
+  "name": "Silsilah Keluarga",
+  "description": "Platform web silsilah keluarga besar modern dengan penelusuran dua arah (leluhur & keturunan), garis mertua, hierarki koordinator wilayah, galeri arsip, kalender acara, hak akses berbasis peran, dan paket instalasi lengkap untuk aaPanel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
