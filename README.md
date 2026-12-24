@@ -1,32 +1,24 @@
 # Silsilah Keluarga
 
-Platform web silsilah keluarga besar modern dengan penelusuran dua arah (leluhur & keturunan), garis mertua, hierarki koordinator wilayah, galeri arsip, kalender acara, hak akses RBAC, pemulihan kata sandi, dan ekspor SQL MySQL siap pakai.
+Platform web silsilah keluarga besar modern dengan penelusuran dua arah (leluhur & keturunan), garis mertua, hierarki koordinator wilayah, galeri arsip, kalender acara, hak akses RBAC, dan pemulihan kata sandi.
 
-## Pasang Langsung di aaPanel + Cloudflare Tunnel (Port `2400`)
+## Rekomendasi Utama: Versi PHP 8.x di aaPanel (`php-app/`)
+**Paling stabil & 100% tanpa Terminal / tanpa Node.js / tanpa Composer / tanpa build.**
 
-1. Di **aaPanel → App Store**, pastikan **Node.js Version Manager** sudah terpasang (Node **v20 LTS** atau **v22 LTS**).
-2. Di **aaPanel → Files → `/www/wwwroot/`**, salin / ekstrak repositori GitHub ini ke `/www/wwwroot/silsilah-keluarga`.
-3. Ubah nama `.env.example` menjadi `.env`, lalu sesuaikan:
-   - `NODE_ENV="production"`
-   - `PORT="2400"`
-   - `APP_URL="https://silsilah.domainanda.id"`
-   - `SESSION_SECRET="ganti_dengan_string_acak_panjang_minimal_32_karakter"`
-4. Di **aaPanel → Website → Node Project → Add Node Project**:
-   - **Project Dir**: `/www/wwwroot/silsilah-keluarga`
-   - **Startup Opt**: `start` (`node boot.mjs`) — otomatis memasang dependensi & membangun `dist/` + `server.js` saat pertama kali dijalankan
-   - **Port**: `2400`
-   - **Node Version**: `v20.x` atau `v22.x`
-   - Klik **Start** (tunggu ±15–30 detik pada start pertama untuk proses build otomatis).
-5. Di **Cloudflare Zero Trust Dashboard → Networks → Tunnels → Public Hostname**:
-   - **Subdomain**: `silsilah` (sesuaikan)
-   - **Service Type**: `HTTP`
-   - **Service URL**: `127.0.0.1:2400`
-6. Buka `https://silsilah.domainanda.id`.
+1. Di **aaPanel → App Store**, pastikan **Nginx** dan **PHP 8.1 / 8.2 / 8.3** terpasang.
+2. Buka **Website → PHP Project → Add site** → isi domain, pilih **PHP 8.2**, **Database: No**.
+3. Upload seluruh **isi folder `php-app/`** ke direktori website Anda (atau klik **Unduh Aplikasi PHP (.zip)** di menu *Panduan aaPanel*).
+4. Pastikan folder `data/` dan `uploads/` memiliki **Permission `755`** dan **Owner `www`**.
+5. Pasang aturan keamanan dari `php-app/nginx-aapanel-php.conf` ke **Settings → Config** website aaPanel.
+6. Hubungkan **Cloudflare Tunnel**:
+   - Port default Nginx `http://127.0.0.1:80` (dengan `HTTP Host Header` sesuai domain), **atau**
+   - Ubah `listen 80;` menjadi `listen 2400;` di Config website lalu arahkan Cloudflare Tunnel ke `http://127.0.0.1:2400`.
+7. *(Opsional MySQL)*: Ubah `'storage' => 'json'` menjadi `'mysql'` di `config.php` dan isi kredensial database aaPanel.
 
-## Akun Demo Awal (Segera Ganti Kata Sandi di Produksi!)
+## Akun Demo Awal (Segera Ganti Kata Sandi!)
 - **Admin Pusat**: `admin@silsilah.id` / `Admin123!`
 - **Koordinator Jakarta**: `arini@silsilah.id` / `Korwil123!`
 - **Koordinator Bandung**: `raka@silsilah.id` / `Korwil123!`
 - **Anggota**: `anggota@silsilah.id` / `Keluarga123!`
 
-Lihat panduan lengkap instalasi Node.js & Laravel/MySQL di [`PANDUAN_AAPANEL.md`](./PANDUAN_AAPANEL.md).
+Lihat panduan lengkap PHP di [`php-app/README_PHP_AAPANEL.md`](./php-app/README_PHP_AAPANEL.md).

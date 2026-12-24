@@ -1,0 +1,6 @@
+Options -Indexes
+RewriteEngine On
+
+# Blokir akses langsung ke folder sensitif & config.php
+RewriteRule ^(data|includes)/ - [F,L]
+RewriteRule ^config\.php$ - [F,L]

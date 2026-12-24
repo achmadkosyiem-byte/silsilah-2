@@ -582,6 +582,19 @@ async function startServer() {
       if (spouse) spouse.spouseId = newMember.id;
     }
 
+    // Automatically link as father/mother when added from a child node
+    if (typeof body.linkAsParentOfId === 'string' && body.linkAsParentOfId.trim()) {
+      const child = db.members.find((m) => m.id === body.linkAsParentOfId.trim());
+      if (child) {
+        if (newMember.gender === 'L') {
+          child.fatherId = newMember.id;
+        } else {
+          child.motherId = newMember.id;
+        }
+        child.updatedAt = now;
+      }
+    }
+
     db.members.push(newMember);
     logActivity(authUser.name, 'Menambahkan anggota baru', newMember.fullName);
     saveDb();
@@ -790,6 +803,40 @@ async function startServer() {
     res.setHeader('Content-Type', 'application/sql; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="database_silsilah_aapanel.sql"');
     res.send(sql);
+  });
+
+  // Export complete standalone PHP 8.x app ZIP for aaPanel PHP Project
+  app.get('/api/export/php-zip', async (_req, res) => {
+    try {
+      const { default: JSZip } = await import('jszip');
+      const zip = new JSZip();
+      const phpRoot = path.resolve(process.cwd(), 'php-app');
+      if (!fs.existsSync(phpRoot)) {
+        return res.status(404).json({ error: 'Folder php-app tidak ditemukan.' });
+      }
+      const addDir = (dirPath: string, zipFolder: string) => {
+        const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+        for (const entry of entries) {
+          const full = path.join(dirPath, entry.name);
+          const rel = zipFolder ? `${zipFolder}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            addDir(full, rel);
+          } else {
+            zip.file(rel, fs.readFileSync(full));
+          }
+        }
+      };
+      addDir(phpRoot, '');
+      // Include live SQL snapshot as database.sql inside the ZIP
+      zip.file('database.sql', buildSqlDump());
+      zip.file('uploads/.gitkeep', '');
+      const buf = await zip.generateAsync({ type: 'nodebuffer' });
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="silsilah-keluarga-php-aapanel.zip"');
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Gagal membuat ZIP PHP.' });
+    }
   });
 
   // Vite middleware in dev vs static dist in production (aaPanel!)

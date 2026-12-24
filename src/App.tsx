@@ -31,6 +31,7 @@ import type {
   FamilyEvent,
   AccountUser,
   UserRole,
+  Gender,
 } from './types.ts';
 import { OverviewView } from './components/OverviewView.tsx';
 import { FamilyTreeView } from './components/FamilyTreeView.tsx';
@@ -41,7 +42,11 @@ import { EventsView } from './components/EventsView.tsx';
 import { AccountsView } from './components/AccountsView.tsx';
 import { AaPanelGuideView } from './components/AaPanelGuideView.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
-import { MemberFormModal } from './components/MemberFormModal.tsx';
+import {
+  MemberFormModal,
+  type MemberRelationPreset,
+  type MemberSavePayload,
+} from './components/MemberFormModal.tsx';
 
 const NAV_ITEMS: { id: AppSection; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Ringkasan', icon: LayoutDashboard },
@@ -103,12 +108,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<Member | null>(null);
-  const [presetParent, setPresetParent] = useState<{
-    fatherId?: string | null;
-    motherId?: string | null;
-    generation?: number;
-    regionId?: string;
-  }>();
+  const [presetRelation, setPresetRelation] = useState<MemberRelationPreset>();
 
   const showToast = useCallback((msg: string, type: 'ok' | 'err' = 'ok') => {
     setToast({ msg, type });
@@ -161,7 +161,7 @@ export default function App() {
     return true;
   }
 
-  async function handleSaveMember(payload: Partial<Member>, editingId?: string) {
+  async function handleSaveMember(payload: MemberSavePayload, editingId?: string) {
     if (!ensureSignedIn()) return;
     if (editingId) {
       await apiRequest<Member>(`/members/${editingId}`, {
@@ -174,7 +174,9 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      setFocusMemberId(created.id);
+      if (!presetRelation) {
+        setFocusMemberId(created.id);
+      }
       showToast('Anggota keluarga baru berhasil ditambahkan.');
     }
     await fetchBootstrap();
@@ -314,26 +316,61 @@ export default function App() {
   function openAddMember() {
     if (!ensureSignedIn()) return;
     setEditingMember(null);
-    setPresetParent(undefined);
+    setPresetRelation(undefined);
     setMemberModalOpen(true);
   }
 
   function openEditMember(m: Member) {
     if (!ensureSignedIn()) return;
     setEditingMember(m);
-    setPresetParent(undefined);
+    setPresetRelation(undefined);
     setMemberModalOpen(true);
   }
 
-  function openAddChild(
-    fatherId: string | null,
-    motherId: string | null,
-    generation: number,
-    regionId: string
-  ) {
+  function openAddChild(target: Member) {
+    if (!ensureSignedIn()) return;
+    const spouseId = target.spouseId || null;
+    setEditingMember(null);
+    setPresetRelation({
+      mode: 'child',
+      targetMemberId: target.id,
+      targetMemberName: target.fullName,
+      fatherId: target.gender === 'L' ? target.id : spouseId,
+      motherId: target.gender === 'P' ? target.id : spouseId,
+      generation: target.generation + 1,
+      regionId: target.regionId,
+      lineageSide: target.lineageSide === 'menantu' ? 'sendiri' : target.lineageSide,
+    });
+    setMemberModalOpen(true);
+  }
+
+  function openAddSpouse(target: Member, gender: Gender) {
     if (!ensureSignedIn()) return;
     setEditingMember(null);
-    setPresetParent({ fatherId, motherId, generation, regionId });
+    setPresetRelation({
+      mode: 'spouse',
+      targetMemberId: target.id,
+      targetMemberName: target.fullName,
+      spouseId: target.id,
+      lockedGender: gender,
+      generation: target.generation,
+      regionId: target.regionId,
+      lineageSide: target.lineageSide === 'mertua' ? 'mertua' : 'menantu',
+    });
+    setMemberModalOpen(true);
+  }
+
+  function openAddParent(child: Member) {
+    if (!ensureSignedIn()) return;
+    setEditingMember(null);
+    setPresetRelation({
+      mode: 'parent',
+      targetMemberId: child.id,
+      targetMemberName: child.fullName,
+      generation: Math.max(1, child.generation - 1),
+      regionId: child.regionId,
+      lineageSide: child.lineageSide === 'menantu' ? 'mertua' : child.lineageSide,
+    });
     setMemberModalOpen(true);
   }
 
@@ -523,6 +560,8 @@ export default function App() {
                   onFocusChange={setFocusMemberId}
                   onEditMember={openEditMember}
                   onAddChild={openAddChild}
+                  onAddSpouse={openAddSpouse}
+                  onAddParent={openAddParent}
                   onVerifyMember={handleVerifyMember}
                 />
               )}
@@ -611,7 +650,7 @@ export default function App() {
         isOpen={memberModalOpen}
         onClose={() => setMemberModalOpen(false)}
         editingMember={editingMember}
-        presetParent={presetParent}
+        presetRelation={presetRelation}
         members={members}
         regions={regions}
         currentUser={currentUser}

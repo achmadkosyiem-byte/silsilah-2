@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   ZoomIn,
@@ -6,16 +6,17 @@ import {
   RotateCcw,
   ChevronDown,
   ChevronRight,
-  ChevronLeft,
   Pencil,
   UserPlus,
+  Heart,
   CheckCircle2,
   GitFork,
   List,
   Users,
+  Network,
 } from 'lucide-react';
 import { MemberAvatar } from './MemberAvatar.tsx';
-import type { Member, Region, AccountUser } from '../types.ts';
+import type { Member, Region, AccountUser, Gender } from '../types.ts';
 
 interface FamilyTreeViewProps {
   members: Member[];
@@ -24,7 +25,9 @@ interface FamilyTreeViewProps {
   focusMemberId: string;
   onFocusChange: (id: string) => void;
   onEditMember: (member: Member) => void;
-  onAddChild: (fatherId: string | null, motherId: string | null, generation: number, regionId: string) => void;
+  onAddChild: (parent: Member) => void;
+  onAddSpouse: (target: Member, gender: Gender) => void;
+  onAddParent: (child: Member) => void;
   onVerifyMember: (member: Member) => void;
 }
 
@@ -40,6 +43,14 @@ const VERIF_LABEL: Record<string, string> = {
   perlu_revisi: 'Perlu Revisi',
 };
 
+function spouseActionLabel(member: Member): string {
+  return member.gender === 'P' ? 'Tambah Suami' : 'Tambah Istri';
+}
+
+function spouseGenderFor(member: Member): Gender {
+  return member.gender === 'P' ? 'L' : 'P';
+}
+
 export function FamilyTreeView({
   members,
   regions,
@@ -48,17 +59,31 @@ export function FamilyTreeView({
   onFocusChange,
   onEditMember,
   onAddChild,
+  onAddSpouse,
+  onAddParent,
   onVerifyMember,
 }: FamilyTreeViewProps) {
-  const [viewMode, setViewMode] = useState<'canvas' | 'outline'>('canvas');
+  const [viewMode, setViewMode] = useState<'canvas' | 'full' | 'outline'>('canvas');
   const [lineageFilter, setLineageFilter] = useState<'semua' | 'sendiri' | 'mertua'>('semua');
   const [showSiblings, setShowSiblings] = useState(true);
-  const [childPage, setChildPage] = useState(0);
   const [zoom, setZoom] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
+  const [actionNodeId, setActionNodeId] = useState<string | null>(null);
+  const clickTimerRef = useRef<number | null>(null);
   const [expandedOutlineIds, setExpandedOutlineIds] = useState<Set<string>>(
     () => new Set(['m-01', 'm-03', 'm-11', 'm-101', 'm-103'])
   );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActionNodeId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
+    };
+  }, []);
 
   const memberMap = useMemo(() => {
     const map = new Map<string, Member>();
@@ -76,6 +101,24 @@ export function FamilyTreeView({
 
   const getChildrenOf = (id: string) =>
     members.filter((m) => m.fatherId === id || m.motherId === id);
+
+  const getCoupleChildren = (m: Member, sp?: Member) => {
+    const seen = new Set<string>();
+    const list: Member[] = [];
+    for (const candidate of members) {
+      if (
+        candidate.fatherId === m.id ||
+        candidate.motherId === m.id ||
+        (sp && (candidate.fatherId === sp.id || candidate.motherId === sp.id))
+      ) {
+        if (!seen.has(candidate.id) && candidate.id !== m.id && candidate.id !== sp?.id) {
+          seen.add(candidate.id);
+          list.push(candidate);
+        }
+      }
+    }
+    return list.sort((a, b) => a.birthYear - b.birthYear);
+  };
 
   const getSiblingsOf = (m: Member) => {
     if (!m.fatherId && !m.motherId) return [];
@@ -96,7 +139,8 @@ export function FamilyTreeView({
         (m) =>
           m.fullName.toLowerCase().includes(q) ||
           m.nickname.toLowerCase().includes(q) ||
-          m.birthPlace.toLowerCase().includes(q)
+          m.birthPlace.toLowerCase().includes(q) ||
+          (m.address || '').toLowerCase().includes(q)
       )
       .slice(0, 6);
   }, [members, searchQuery]);
@@ -111,37 +155,76 @@ export function FamilyTreeView({
     );
   }
 
-  // Own parents & grandparents
-  const ownFather = focusMember.fatherId ? memberMap.get(focusMember.fatherId) : undefined;
-  const ownMother = focusMember.motherId ? memberMap.get(focusMember.motherId) : undefined;
-  const ownParents = [ownFather, ownMother].filter(Boolean) as Member[];
+  // Recursive upward ancestor tiers (index 0 = parents, index 1 = grandparents, ...)
+  const buildAncestorTiers = (start: Member | undefined): Member[][] => {
+    if (!start) return [];
+    const tiers: Member[][] = [];
+    const visited = new Set<string>([start.id]);
+    let layer: Member[] = [];
+    if (start.fatherId && memberMap.get(start.fatherId)) {
+      layer.push(memberMap.get(start.fatherId)!);
+      visited.add(start.fatherId);
+    }
+    if (start.motherId && memberMap.get(start.motherId)) {
+      layer.push(memberMap.get(start.motherId)!);
+      visited.add(start.motherId);
+    }
+    while (layer.length > 0 && tiers.length < 12) {
+      tiers.push(layer);
+      const next: Member[] = [];
+      for (const p of layer) {
+        if (p.fatherId && !visited.has(p.fatherId)) {
+          const f = memberMap.get(p.fatherId);
+          if (f) {
+            visited.add(f.id);
+            next.push(f);
+          }
+        }
+        if (p.motherId && !visited.has(p.motherId)) {
+          const mo = memberMap.get(p.motherId);
+          if (mo) {
+            visited.add(mo.id);
+            next.push(mo);
+          }
+        }
+      }
+      layer = next;
+    }
+    return tiers;
+  };
 
-  const ownGrandparents: Member[] = [];
-  for (const p of ownParents) {
-    if (p.fatherId && memberMap.get(p.fatherId)) ownGrandparents.push(memberMap.get(p.fatherId)!);
-    if (p.motherId && memberMap.get(p.motherId)) ownGrandparents.push(memberMap.get(p.motherId)!);
-  }
-
-  // Spouse & spouse's parents/grandparents (Mertua)
   const spouse = focusMember.spouseId ? memberMap.get(focusMember.spouseId) : undefined;
-  const inLawFather = spouse?.fatherId ? memberMap.get(spouse.fatherId) : undefined;
-  const inLawMother = spouse?.motherId ? memberMap.get(spouse.motherId) : undefined;
-  const inLawParents = [inLawFather, inLawMother].filter(Boolean) as Member[];
+  const ownTiers = buildAncestorTiers(focusMember);
+  const inLawTiers = buildAncestorTiers(spouse);
+  const ownParents = ownTiers[0] || [];
+  const inLawParents = inLawTiers[0] || [];
 
-  const inLawGrandparents: Member[] = [];
-  for (const p of inLawParents) {
-    if (p.fatherId && memberMap.get(p.fatherId)) inLawGrandparents.push(memberMap.get(p.fatherId)!);
-    if (p.motherId && memberMap.get(p.motherId)) inLawGrandparents.push(memberMap.get(p.motherId)!);
+  const maxAncestorDepth = Math.max(
+    lineageFilter === 'mertua' ? 0 : ownTiers.length,
+    lineageFilter === 'sendiri' ? 0 : inLawTiers.length
+  );
+
+  // Build ordered rows from oldest ancestor (top) down to parents (bottom)
+  const ancestorRows: { tier: number; own: Member[]; inLaw: Member[] }[] = [];
+  for (let tier = maxAncestorDepth; tier >= 1; tier--) {
+    const own = lineageFilter === 'mertua' ? [] : ownTiers[tier - 1] || [];
+    const inLaw = lineageFilter === 'sendiri' ? [] : inLawTiers[tier - 1] || [];
+    if (own.length > 0 || inLaw.length > 0) {
+      ancestorRows.push({ tier, own, inLaw });
+    }
   }
+
+  const tierLabel = (tier: number) => {
+    if (tier === 1) return 'Orang Tua & Mertua';
+    if (tier === 2) return 'Kakek & Nenek';
+    if (tier === 3) return 'Buyut (Generasi ke-3 di Atas)';
+    return `Leluhur (${tier} Tingkat di Atas)`;
+  };
 
   // Siblings & Children
   const siblings = getSiblingsOf(focusMember);
   const spouseSiblings = spouse ? getSiblingsOf(spouse) : [];
-  const allChildren = getChildrenOf(focusMember.id);
-  const PAGE_SIZE = 4;
-  const maxChildPage = Math.max(0, Math.ceil(allChildren.length / PAGE_SIZE) - 1);
-  const safeChildPage = Math.min(childPage, maxChildPage);
-  const visibleChildren = allChildren.slice(safeChildPage * PAGE_SIZE, safeChildPage * PAGE_SIZE + PAGE_SIZE);
+  const directChildren = getCoupleChildren(focusMember, spouse);
 
   // Can current user edit or verify focusMember?
   const canEdit =
@@ -156,18 +239,44 @@ export function FamilyTreeView({
 
   const handleSelectFocus = (id: string) => {
     onFocusChange(id);
-    setChildPage(0);
     setSearchQuery('');
+    setActionNodeId(null);
+  };
+
+  const handleNodeClick = (e: React.MouseEvent, m: Member) => {
+    e.stopPropagation();
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    clickTimerRef.current = window.setTimeout(() => {
+      clickTimerRef.current = null;
+      // Single click: reveal full upward & downward lineage centered on m, AND toggle action menu
+      const wasSameOpen = actionNodeId === m.id && focusMember.id === m.id;
+      onFocusChange(m.id);
+      setActionNodeId(wasSameOpen ? null : m.id);
+    }, 200);
+  };
+
+  const handleNodeDoubleClick = (e: React.MouseEvent, m: Member) => {
+    e.stopPropagation();
+    if (clickTimerRef.current) {
+      window.clearTimeout(clickTimerRef.current);
+      clickTimerRef.current = null;
+    }
+    setActionNodeId(null);
+    onEditMember(m);
   };
 
   const renderNodeCard = (
     m: Member,
-    options: { variant?: 'focus' | 'spouse' | 'parent' | 'child' | 'sibling' | 'mertua'; subtitle?: string } = {}
+    options: { variant?: 'focus' | 'spouse' | 'parent' | 'child' | 'sibling' | 'mertua' } = {}
   ) => {
     const variant = options.variant || 'parent';
-    const isFocus = variant === 'focus';
-    const childCount = getChildrenOf(m.id).length;
-    const regName = regionMap.get(m.regionId)?.province || '';
+    const isFocus = variant === 'focus' || m.id === focusMember.id;
+    const isMenuOpen = actionNodeId === m.id;
+    const regName = regionMap.get(m.regionId)?.name || regionMap.get(m.regionId)?.province || '';
+    const displayAddress = m.address?.trim() || regName || m.birthPlace || '—';
 
     const surfaceClass = isFocus
       ? 'bg-[#14533C] text-white border-[#14533C] shadow-sm'
@@ -177,62 +286,193 @@ export function FamilyTreeView({
       ? 'bg-white dark:bg-[#18231E] text-[#141D19] dark:text-[#EDF2EF] border-[#CFC4AC] dark:border-[#4D422A] hover:border-[#9A742B]'
       : 'bg-white dark:bg-[#161F1B] text-[#141D19] dark:text-[#EDF2EF] border-[#D8E0DC] dark:border-[#293832] hover:border-[#14533C]';
 
+    const targetSpouseGender = spouseGenderFor(m);
+
     return (
-      <button
-        key={m.id}
-        type="button"
-        onClick={() => handleSelectFocus(m.id)}
-        className={`w-[216px] text-left rounded-xl border p-3 transition-all duration-150 ${surfaceClass} ${
-          isFocus ? 'ring-2 ring-[#14533C]/25 ring-offset-2 ring-offset-[#F4F6F5] dark:ring-offset-[#0D1311]' : ''
-        }`}
-      >
-        <div className="flex items-start gap-2.5">
-          <MemberAvatar
-            name={m.fullName}
-            gender={m.gender}
-            avatarUrl={m.avatarUrl}
-            size="md"
-            className={isFocus ? 'ring-1 ring-white/25' : ''}
-          />
-          <div className="min-w-0 flex-1">
-            {options.subtitle && (
+      <div key={m.id} className={`relative ${isMenuOpen ? 'z-30' : 'z-10'}`}>
+        <button
+          type="button"
+          onClick={(e) => handleNodeClick(e, m)}
+          onDoubleClick={(e) => handleNodeDoubleClick(e, m)}
+          title="Klik 1x: Lihat seluruh silsilah & tambah relasi · Klik 2x: Edit profil"
+          className={`w-[208px] text-left rounded-xl border p-2.5 transition-all duration-150 select-none ${surfaceClass} ${
+            isFocus || isMenuOpen
+              ? 'ring-2 ring-[#14533C]/30 ring-offset-2 ring-offset-[#F8FAF9] dark:ring-offset-[#101714]'
+              : ''
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            <MemberAvatar
+              name={m.fullName}
+              gender={m.gender}
+              avatarUrl={m.avatarUrl}
+              size="md"
+              className={isFocus ? 'ring-1 ring-white/25' : ''}
+            />
+            <div className="min-w-0 flex-1">
               <p
-                className={`text-[10px] font-medium mb-0.5 truncate ${
-                  isFocus ? 'text-[#BFE0D0]' : 'text-[#6A7972] dark:text-[#96A69F]'
+                className={`text-xs font-semibold leading-snug truncate ${
+                  isFocus ? 'text-white' : 'text-[#141D19] dark:text-[#EDF2EF]'
                 }`}
               >
-                {options.subtitle}
+                {m.fullName}
               </p>
-            )}
-            <p
-              className={`text-xs font-semibold leading-snug truncate ${
-                isFocus ? 'text-white' : 'text-[#141D19] dark:text-[#EDF2EF]'
-              }`}
-            >
-              {m.fullName}
-            </p>
-            <p
-              className={`text-[11px] mt-0.5 tabular-nums truncate ${
-                isFocus ? 'text-[#D6ECE1]' : 'text-[#64736C] dark:text-[#8E9F97]'
-              }`}
-            >
-              {m.birthYear}
-              {!m.isAlive && m.deathYear ? `–${m.deathYear}` : ''}
-              {!m.isAlive ? ' (Alm.)' : ''} · Gen {m.generation}
-            </p>
-            <p
-              className={`text-[10px] mt-1 truncate ${
-                isFocus ? 'text-[#BFE0D0]' : 'text-[#73827B] dark:text-[#83948C]'
-              }`}
-            >
-              {regName}
-              {childCount > 0 ? ` · ${childCount} anak` : ''}
-            </p>
+              <p
+                className={`text-[11px] mt-0.5 truncate ${
+                  isFocus ? 'text-[#D6ECE1]' : 'text-[#64736C] dark:text-[#8E9F97]'
+                }`}
+              >
+                {displayAddress}
+              </p>
+            </div>
           </div>
-        </div>
-      </button>
+        </button>
+
+        {isMenuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="absolute left-1/2 -translate-x-1/2 top-full mt-2 w-[204px] bg-white dark:bg-[#17211D] border border-[#D4DDD8] dark:border-[#2C3C35] rounded-xl shadow-lg p-1.5 z-40"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddChild(m);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[#141D19] dark:text-[#EDF2EF] hover:bg-[#EFF5F2] dark:hover:bg-[#22322B] transition-colors whitespace-nowrap"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#14533C] dark:text-[#86C3A9] shrink-0" />
+              <span>Tambah Anak</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddSpouse(m, targetSpouseGender);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[#141D19] dark:text-[#EDF2EF] hover:bg-[#FAF6EC] dark:hover:bg-[#2B2518] transition-colors whitespace-nowrap"
+            >
+              <Heart className="w-3.5 h-3.5 text-[#85611E] dark:text-[#DCBF86] shrink-0" />
+              <span>{spouseActionLabel(m)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddParent(m);
+              }}
+              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs font-medium text-[#141D19] dark:text-[#EDF2EF] hover:bg-[#EFF5F2] dark:hover:bg-[#22322B] transition-colors whitespace-nowrap"
+            >
+              <Users className="w-3.5 h-3.5 text-[#14533C] dark:text-[#86C3A9] shrink-0" />
+              <span>Tambah Orang Tua</span>
+            </button>
+          </div>
+        )}
+      </div>
     );
   };
+
+  // Recursive full descendant subtree (shows children, grandchildren, great-grandchildren + spouses!)
+  const renderDescendantBranch = (
+    m: Member,
+    visited: Set<string>,
+    isRootOfFull = false
+  ): React.ReactNode => {
+    if (visited.has(m.id)) return null;
+    visited.add(m.id);
+
+    const sp = m.spouseId ? memberMap.get(m.spouseId) : undefined;
+    const renderSpouse = sp && !visited.has(sp.id);
+    if (renderSpouse && sp) visited.add(sp.id);
+
+    const kids = getCoupleChildren(m, sp).filter((k) => !visited.has(k.id));
+
+    return (
+      <div key={m.id} className="flex flex-col items-center">
+        <div className="flex items-center justify-center gap-2">
+          {renderNodeCard(m, {
+            variant:
+              m.id === focusMember.id
+                ? 'focus'
+                : m.lineageSide === 'mertua'
+                ? 'mertua'
+                : isRootOfFull
+                ? 'parent'
+                : 'child',
+          })}
+          {renderSpouse && sp && (
+            <>
+              <div className="w-4 h-0.5 bg-[#9A742B] shrink-0" />
+              {renderNodeCard(sp, {
+                variant: sp.lineageSide === 'mertua' ? 'mertua' : 'spouse',
+              })}
+            </>
+          )}
+        </div>
+
+        {kids.length > 0 && (
+          <div className="flex flex-col items-center">
+            <div className="w-px h-6 bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+            <div className="flex items-start justify-center gap-5 relative">
+              {kids.map((child, idx) => (
+                <div key={child.id} className="flex flex-col items-center relative pt-5">
+                  {kids.length > 1 && (
+                    <>
+                      {idx > 0 && (
+                        <div className="absolute top-0 left-0 right-1/2 h-px bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                      )}
+                      {idx < kids.length - 1 && (
+                        <div className="absolute top-0 left-1/2 right-0 h-px bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                      )}
+                    </>
+                  )}
+                  <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-5 bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                  {renderDescendantBranch(child, visited)}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // Root families for "Seluruh Silsilah" view (all top-most ancestors whose parents aren't recorded)
+  const fullTreeRoots = (() => {
+    const candidates = members.filter((m) => !m.fatherId && !m.motherId);
+    const seen = new Set<string>();
+    const roots: Member[] = [];
+    for (const c of candidates) {
+      if (seen.has(c.id)) continue;
+      // Avoid picking a spouse who has parents recorded — wait until their spouse (or parentless root) is chosen
+      const sp = c.spouseId ? memberMap.get(c.spouseId) : undefined;
+      if (sp && (sp.fatherId || sp.motherId)) continue;
+      // Prefer male anchor when both are parentless spouses so couple appears once
+      if (sp && !sp.fatherId && !sp.motherId && c.gender === 'P' && sp.gender === 'L') continue;
+      seen.add(c.id);
+      if (sp) seen.add(sp.id);
+      roots.push(c);
+    }
+    return roots.sort((a, b) => a.generation - b.generation || a.birthYear - b.birthYear);
+  })();
+
+  // Count total ancestors & descendants shown in two-way view
+  const totalAncestorsCount = ancestorRows.reduce((sum, r) => sum + r.own.length + r.inLaw.length, 0);
+  const countDescendants = (m: Member, sp: Member | undefined, seen: Set<string>): number => {
+    const kids = getCoupleChildren(m, sp).filter((k) => !seen.has(k.id));
+    let total = kids.length;
+    for (const k of kids) {
+      seen.add(k.id);
+      const kSp = k.spouseId ? memberMap.get(k.spouseId) : undefined;
+      total += countDescendants(k, kSp, seen);
+    }
+    return total;
+  };
+  const totalDescendantsCount = countDescendants(
+    focusMember,
+    spouse,
+    new Set<string>([focusMember.id, ...(spouse ? [spouse.id] : [])])
+  );
 
   // Recursive outline renderer
   const rootAncestors = members.filter((m) => !m.fatherId && !m.motherId && m.generation === 1 && m.gender === 'L');
@@ -270,7 +510,9 @@ export function FamilyTreeView({
             <div className="min-w-0">
               <button
                 type="button"
-                onClick={() => handleSelectFocus(m.id)}
+                onClick={(e) => handleNodeClick(e, m)}
+                onDoubleClick={(e) => handleNodeDoubleClick(e, m)}
+                title="Klik 1x: Lihat seluruh silsilah & tambah relasi · Klik 2x: Edit profil"
                 className={`text-sm font-semibold text-left hover:underline truncate block ${
                   m.id === focusMember.id
                     ? 'text-[#14533C] dark:text-[#86C3A9]'
@@ -280,24 +522,65 @@ export function FamilyTreeView({
                 {m.fullName}
                 {sp ? ` & ${sp.nickname}` : ''}
               </button>
-              <p className="text-xs text-[#64736C] dark:text-[#8E9F97] tabular-nums truncate">
-                Gen {m.generation} · {m.birthYear}
-                {!m.isAlive ? ' (Alm.)' : ''} · {LINEAGE_LABEL[m.lineageSide]}
-                {kids.length > 0 ? ` · ${kids.length} keturunan` : ''}
+              <p className="text-xs text-[#64736C] dark:text-[#8E9F97] truncate">
+                {m.address?.trim() || regionMap.get(m.regionId)?.name || m.birthPlace || '—'}
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              handleSelectFocus(m.id);
-              setViewMode('canvas');
-            }}
-            className="text-xs font-medium text-[#14533C] dark:text-[#86C3A9] hover:underline whitespace-nowrap shrink-0"
-          >
-            Fokuskan
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => onEditMember(m)}
+              className="text-xs font-medium text-[#5C6B64] dark:text-[#9AA8A1] hover:underline whitespace-nowrap"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleSelectFocus(m.id);
+                setViewMode('canvas');
+              }}
+              className="text-xs font-medium text-[#14533C] dark:text-[#86C3A9] hover:underline whitespace-nowrap"
+            >
+              Fokuskan
+            </button>
+          </div>
         </div>
+        {actionNodeId === m.id && (
+          <div className="ml-8 mb-2 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddChild(m);
+              }}
+              className="px-2.5 py-1 rounded-lg border border-[#D4DDD8] dark:border-[#2C3B35] bg-white dark:bg-[#17211D] text-xs font-medium text-[#14533C] dark:text-[#86C3A9] hover:bg-[#EFF5F2] whitespace-nowrap"
+            >
+              + Anak
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddSpouse(m, spouseGenderFor(m));
+              }}
+              className="px-2.5 py-1 rounded-lg border border-[#DFD4BC] dark:border-[#463B25] bg-[#FAF7F0] dark:bg-[#211D15] text-xs font-medium text-[#85611E] dark:text-[#DCBF86] hover:opacity-90 whitespace-nowrap"
+            >
+              + {m.gender === 'P' ? 'Suami' : 'Istri'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionNodeId(null);
+                onAddParent(m);
+              }}
+              className="px-2.5 py-1 rounded-lg border border-[#D4DDD8] dark:border-[#2C3B35] bg-white dark:bg-[#17211D] text-xs font-medium text-[#141D19] dark:text-[#EDF2EF] hover:bg-[#EFF5F2] whitespace-nowrap"
+            >
+              + Orang Tua
+            </button>
+          </div>
+        )}
         {isExp && kids.length > 0 && (
           <div className="mt-1 space-y-0.5">{kids.map((k) => renderOutlineNode(k, depth + 1))}</div>
         )}
@@ -323,6 +606,18 @@ export function FamilyTreeView({
             >
               <GitFork className="w-3.5 h-3.5" />
               <span>Pohon Dua Arah</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('full')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'full'
+                  ? 'bg-white dark:bg-[#293832] text-[#141D19] dark:text-white shadow-sm'
+                  : 'text-[#5C6B64] dark:text-[#96A69F] hover:text-[#141D19]'
+              }`}
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span>Seluruh Silsilah</span>
             </button>
             <button
               type="button"
@@ -413,11 +708,11 @@ export function FamilyTreeView({
             )}
           </div>
 
-          {viewMode === 'canvas' && (
+          {(viewMode === 'canvas' || viewMode === 'full') && (
             <div className="hidden sm:flex items-center border border-[#D4DDD8] dark:border-[#2C3B35] rounded-lg overflow-hidden shrink-0">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.75, Number((z - 0.1).toFixed(2))))}
+                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
                 className="p-1.5 hover:bg-[#F1F5F3] dark:hover:bg-[#1E2A25] text-[#4A5952] dark:text-[#A8B7B0]"
                 aria-label="Perkecil bagan"
               >
@@ -455,122 +750,71 @@ export function FamilyTreeView({
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8">
           {viewMode === 'canvas' ? (
-            <div className="tree-canvas-grid bg-[#F8FAF9] dark:bg-[#101714] border border-[#DFE5E2] dark:border-[#24302B] rounded-2xl overflow-x-auto p-6 sm:p-8 min-h-[540px]">
+            <div
+              onClick={() => setActionNodeId(null)}
+              className="tree-canvas-grid bg-[#F8FAF9] dark:bg-[#101714] border border-[#DFE5E2] dark:border-[#24302B] rounded-2xl overflow-x-auto p-6 sm:p-8 pb-44 min-h-[560px]"
+            >
+              <p className="text-[11px] text-center text-[#64736C] dark:text-[#8E9F97] mb-5">
+                Klik 1x kartu untuk menampilkan silsilah ke atas &amp; bawah + opsi tambah relasi · Klik 2x untuk edit profil
+              </p>
               <div
-                className="flex flex-col items-center gap-6 origin-top transition-transform duration-150 min-w-[660px]"
+                className="flex flex-col items-center gap-5 origin-top transition-transform duration-150 min-w-max mx-auto"
                 style={{ transform: `scale(${zoom})` }}
               >
-                {/* LEVEL 1: LELUHUR ATAS (KAKEK/NENEK) */}
-                {(lineageFilter === 'semua'
-                  ? ownGrandparents.length > 0 || inLawGrandparents.length > 0
-                  : lineageFilter === 'sendiri'
-                  ? ownGrandparents.length > 0
-                  : inLawGrandparents.length > 0) && (
-                  <div className="flex flex-col items-center w-full">
-                    <p className="text-[11px] font-medium text-[#64736C] dark:text-[#8E9F97] mb-3">
-                      Leluhur ke Atas · Kakek & Nenek
+                {/* ALL ANCESTOR TIERS UPWARD */}
+                {ancestorRows.map((row) => (
+                  <div key={row.tier} className="flex flex-col items-center w-full">
+                    <p className="text-[11px] font-medium text-[#64736C] dark:text-[#8E9F97] mb-2.5">
+                      {tierLabel(row.tier)}
                     </p>
-                    <div className="flex items-start justify-center gap-8 flex-wrap">
-                      {(lineageFilter === 'semua' || lineageFilter === 'sendiri') &&
-                        ownGrandparents.length > 0 && (
-                          <div className="flex items-center gap-3">
-                            {ownGrandparents.map((gp) =>
-                              renderNodeCard(gp, {
-                                variant: 'parent',
-                                subtitle: gp.gender === 'L' ? 'Kakek (Sendiri)' : 'Nenek (Sendiri)',
-                              })
+                    <div className="flex items-start justify-center gap-8">
+                      {row.own.length > 0 && (
+                        <div className="flex flex-col items-center gap-1.5">
+                          {row.tier === 1 && (
+                            <span className="text-[10px] font-medium text-[#14533C] dark:text-[#86C3A9]">
+                              Pihak Sendiri
+                            </span>
+                          )}
+                          <div className="flex items-center gap-3 flex-wrap justify-center">
+                            {row.own.map((anc) =>
+                              renderNodeCard(anc, { variant: 'parent' })
                             )}
                           </div>
-                        )}
-                      {lineageFilter === 'semua' &&
-                        ownGrandparents.length > 0 &&
-                        inLawGrandparents.length > 0 && (
-                          <div className="w-px h-14 bg-[#D8E0DC] dark:bg-[#293832] self-center" />
-                        )}
-                      {(lineageFilter === 'semua' || lineageFilter === 'mertua') &&
-                        inLawGrandparents.length > 0 && (
-                          <div className="flex items-center gap-3">
-                            {inLawGrandparents.map((gp) =>
-                              renderNodeCard(gp, {
-                                variant: 'mertua',
-                                subtitle: gp.gender === 'L' ? 'Kakek (Mertua)' : 'Nenek (Mertua)',
-                              })
+                        </div>
+                      )}
+                      {row.own.length > 0 && row.inLaw.length > 0 && (
+                        <div className="w-px h-14 bg-[#D8E0DC] dark:bg-[#293832] self-center" />
+                      )}
+                      {row.inLaw.length > 0 && (
+                        <div className="flex flex-col items-center gap-1.5">
+                          {row.tier === 1 && (
+                            <span className="text-[10px] font-medium text-[#85611E] dark:text-[#DCBF86]">
+                              Pihak Mertua
+                            </span>
+                          )}
+                          <div className="flex items-center gap-3 flex-wrap justify-center">
+                            {row.inLaw.map((anc) =>
+                              renderNodeCard(anc, { variant: 'mertua' })
                             )}
                           </div>
-                        )}
+                        </div>
+                      )}
                     </div>
-                    <div className="w-px h-6 bg-[#B9C8C0] dark:bg-[#364B42] mt-2" />
+                    <div className="w-px h-6 bg-[#9EB2A8] dark:bg-[#3A4F45] mt-2" />
                   </div>
-                )}
+                ))}
 
-                {/* LEVEL 2: ORANG TUA & ORANG TUA PASANGAN (MERTUA) */}
-                {(lineageFilter === 'semua'
-                  ? ownParents.length > 0 || inLawParents.length > 0
-                  : lineageFilter === 'sendiri'
-                  ? ownParents.length > 0
-                  : inLawParents.length > 0) && (
-                  <div className="flex flex-col items-center w-full">
-                    <div className="flex items-center justify-center gap-10 flex-wrap">
-                      {(lineageFilter === 'semua' || lineageFilter === 'sendiri') &&
-                        ownParents.length > 0 && (
-                          <div className="flex flex-col items-center gap-2">
-                            <span className="text-[11px] font-medium text-[#14533C] dark:text-[#86C3A9]">
-                              Orang Tua (Pihak Sendiri)
-                            </span>
-                            <div className="flex items-center gap-3">
-                              {ownParents.map((p) =>
-                                renderNodeCard(p, {
-                                  variant: 'parent',
-                                  subtitle: p.gender === 'L' ? 'Ayah Kandung' : 'Ibu Kandung',
-                                })
-                              )}
-                            </div>
-                          </div>
-                        )}
-
-                      {(lineageFilter === 'semua' || lineageFilter === 'mertua') &&
-                        inLawParents.length > 0 && (
-                          <div className="flex flex-col items-center gap-2">
-                            <span className="text-[11px] font-medium text-[#85611E] dark:text-[#DCBF86]">
-                              Orang Tua Pasangan (Mertua)
-                            </span>
-                            <div className="flex items-center gap-3">
-                              {inLawParents.map((p) =>
-                                renderNodeCard(p, {
-                                  variant: 'mertua',
-                                  subtitle: p.gender === 'L' ? 'Ayah Mertua' : 'Ibu Mertua',
-                                })
-                              )}
-                            </div>
-                          </div>
-                        )}
-                    </div>
-                    <div className="w-px h-7 bg-[#14533C]/45 dark:bg-[#497B66] mt-2" />
-                  </div>
-                )}
-
-                {/* LEVEL 3: FOKUS UTAMA, PASANGAN & SAUDARA */}
+                {/* FOCUS MEMBER, SPOUSE & SIBLINGS */}
                 <div className="flex flex-col items-center w-full">
-                  <span className="text-[11px] font-medium text-[#64736C] dark:text-[#8E9F97] mb-2.5">
-                    Titik Fokus Silsilah · Generasi {focusMember.generation}
+                  <span className="text-[11px] font-medium text-[#14533C] dark:text-[#86C3A9] mb-2">
+                    Titik Fokus · {totalAncestorsCount} leluhur ke atas · {totalDescendantsCount} keturunan ke bawah
                   </span>
-                  <div className="flex items-center justify-center gap-3 flex-wrap">
-                    {renderNodeCard(focusMember, {
-                      variant: 'focus',
-                      subtitle: 'Profil Aktif',
-                    })}
+                  <div className="flex items-center justify-center gap-2.5">
+                    {renderNodeCard(focusMember, { variant: 'focus' })}
                     {spouse && (
                       <>
-                        <div className="flex flex-col items-center px-1">
-                          <div className="w-6 h-0.5 bg-[#9A742B]" />
-                          <span className="text-[9px] text-[#85611E] dark:text-[#DCBF86] mt-1">
-                            Pasangan
-                          </span>
-                        </div>
-                        {renderNodeCard(spouse, {
-                          variant: 'spouse',
-                          subtitle: spouse.gender === 'P' ? 'Istri' : 'Suami',
-                        })}
+                        <div className="w-6 h-0.5 bg-[#9A742B] shrink-0" />
+                        {renderNodeCard(spouse, { variant: 'spouse' })}
                       </>
                     )}
                   </div>
@@ -585,10 +829,7 @@ export function FamilyTreeView({
                           </p>
                           <div className="flex items-center justify-center gap-2.5 flex-wrap">
                             {siblings.map((sib) =>
-                              renderNodeCard(sib, {
-                                variant: 'sibling',
-                                subtitle: sib.birthYear < focusMember.birthYear ? 'Kakak' : 'Adik',
-                              })
+                              renderNodeCard(sib, { variant: 'sibling' })
                             )}
                           </div>
                         </>
@@ -605,52 +846,36 @@ export function FamilyTreeView({
                   )}
                 </div>
 
-                {/* LEVEL 4: KETURUNAN KE BAWAH (ANAK) */}
+                {/* ALL DESCENDANTS DOWNWARD (RECURSIVE: ANAK -> CUCU -> CICIT -> DST.) */}
                 <div className="flex flex-col items-center w-full">
                   <div className="w-px h-7 bg-[#14533C]/45 dark:bg-[#497B66]" />
-                  {allChildren.length > 0 ? (
-                    <div className="flex flex-col items-center mt-2 w-full">
-                      <div className="flex items-center gap-3 mb-3">
-                        <span className="text-[11px] font-medium text-[#14533C] dark:text-[#86C3A9]">
-                          Keturunan ke Bawah · {allChildren.length} Anak
-                        </span>
-                        {allChildren.length > PAGE_SIZE && (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              disabled={safeChildPage === 0}
-                              onClick={() => setChildPage((p) => Math.max(0, p - 1))}
-                              className="p-1 rounded border border-[#D4DDD8] dark:border-[#2C3B35] disabled:opacity-40"
-                              aria-label="Halaman anak sebelumnya"
-                            >
-                              <ChevronLeft className="w-3 h-3" />
-                            </button>
-                            <span className="text-[11px] font-mono tabular-nums text-[#5C6B64] dark:text-[#96A69F] px-1">
-                              {safeChildPage + 1}/{maxChildPage + 1}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={safeChildPage >= maxChildPage}
-                              onClick={() => setChildPage((p) => Math.min(maxChildPage, p + 1))}
-                              className="p-1 rounded border border-[#D4DDD8] dark:border-[#2C3B35] disabled:opacity-40"
-                              aria-label="Halaman anak berikutnya"
-                            >
-                              <ChevronRight className="w-3 h-3" />
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-start justify-center gap-3 flex-wrap">
-                        {visibleChildren.map((child) => {
-                          const grandChildrenCount = getChildrenOf(child.id).length;
-                          return renderNodeCard(child, {
-                            variant: 'child',
-                            subtitle:
-                              grandChildrenCount > 0
-                                ? `Anak · ${grandChildrenCount} cucu`
-                                : 'Anak Kandung',
-                          });
+                  {directChildren.length > 0 ? (
+                    <div className="flex flex-col items-center mt-1">
+                      <span className="text-[11px] font-medium text-[#14533C] dark:text-[#86C3A9] mb-3">
+                        Seluruh Keturunan ke Bawah ({totalDescendantsCount} orang)
+                      </span>
+                      <div className="flex items-start justify-center gap-6">
+                        {directChildren.map((child, idx) => {
+                          const branchVisited = new Set<string>([
+                            focusMember.id,
+                            ...(spouse ? [spouse.id] : []),
+                          ]);
+                          return (
+                            <div key={child.id} className="flex flex-col items-center relative pt-5">
+                              {directChildren.length > 1 && (
+                                <>
+                                  {idx > 0 && (
+                                    <div className="absolute top-0 left-0 right-1/2 h-px bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                                  )}
+                                  {idx < directChildren.length - 1 && (
+                                    <div className="absolute top-0 left-1/2 right-0 h-px bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                                  )}
+                                </>
+                              )}
+                              <div className="absolute top-0 left-1/2 -translate-x-1/2 w-px h-5 bg-[#9EB2A8] dark:bg-[#3A4F45]" />
+                              {renderDescendantBranch(child, branchVisited)}
+                            </div>
+                          );
                         })}
                       </div>
                     </div>
@@ -662,14 +887,7 @@ export function FamilyTreeView({
                       {canEdit && (
                         <button
                           type="button"
-                          onClick={() =>
-                            onAddChild(
-                              focusMember.gender === 'L' ? focusMember.id : spouse?.id || null,
-                              focusMember.gender === 'P' ? focusMember.id : spouse?.id || null,
-                              focusMember.generation + 1,
-                              focusMember.regionId
-                            )
-                          }
+                          onClick={() => onAddChild(focusMember)}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#C6D2CC] dark:border-[#31423B] text-xs font-medium text-[#14533C] dark:text-[#86C3A9] hover:bg-white dark:hover:bg-[#17211D] transition-colors"
                         >
                           <UserPlus className="w-3.5 h-3.5" />
@@ -679,6 +897,34 @@ export function FamilyTreeView({
                     </div>
                   )}
                 </div>
+              </div>
+            </div>
+          ) : viewMode === 'full' ? (
+            <div
+              onClick={() => setActionNodeId(null)}
+              className="tree-canvas-grid bg-[#F8FAF9] dark:bg-[#101714] border border-[#DFE5E2] dark:border-[#24302B] rounded-2xl overflow-x-auto p-6 sm:p-8 pb-44 min-h-[560px]"
+            >
+              <p className="text-[11px] text-center text-[#64736C] dark:text-[#8E9F97] mb-5">
+                Menampilkan seluruh silsilah ({members.length} anggota) dari leluhur hingga keturunan terakhir · Klik 1x: Tambah relasi · Klik 2x: Edit
+              </p>
+              <div
+                className="flex flex-col items-center gap-12 origin-top transition-transform duration-150 min-w-max mx-auto"
+                style={{ transform: `scale(${zoom})` }}
+              >
+                {(() => {
+                  const fullVisited = new Set<string>();
+                  return fullTreeRoots.map((root) => {
+                    if (fullVisited.has(root.id)) return null;
+                    return (
+                      <div key={root.id} className="flex flex-col items-center gap-3">
+                        <span className="text-[11px] font-medium text-[#64736C] dark:text-[#8E9F97]">
+                          Garis Utama: {root.fullName}
+                        </span>
+                        {renderDescendantBranch(root, fullVisited, true)}
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
           ) : (
@@ -732,18 +978,27 @@ export function FamilyTreeView({
             </button>
             <button
               type="button"
-              onClick={() =>
-                onAddChild(
-                  focusMember.gender === 'L' ? focusMember.id : spouse?.id || null,
-                  focusMember.gender === 'P' ? focusMember.id : spouse?.id || null,
-                  focusMember.generation + 1,
-                  focusMember.regionId
-                )
-              }
+              onClick={() => onAddChild(focusMember)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] text-xs font-medium text-[#1F2D27] dark:text-[#DCE6E1] hover:bg-[#F2F6F4] dark:hover:bg-[#1D2824] transition-colors"
             >
               <UserPlus className="w-3.5 h-3.5" />
               <span>Tambah Anak</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddSpouse(focusMember, spouseGenderFor(focusMember))}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#DFD4BC] dark:border-[#463B25] text-xs font-medium text-[#85611E] dark:text-[#DCBF86] hover:bg-[#FAF7F0] dark:hover:bg-[#251F14] transition-colors"
+            >
+              <Heart className="w-3.5 h-3.5" />
+              <span>{spouseActionLabel(focusMember)}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddParent(focusMember)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] text-xs font-medium text-[#1F2D27] dark:text-[#DCE6E1] hover:bg-[#F2F6F4] dark:hover:bg-[#1D2824] transition-colors"
+            >
+              <Users className="w-3.5 h-3.5" />
+              <span>Tambah Orang Tua</span>
             </button>
             {canVerify && (
               <button
@@ -768,6 +1023,12 @@ export function FamilyTreeView({
                 </span>
               </dd>
             </div>
+            {focusMember.address && (
+              <div>
+                <dt className="text-xs text-[#64736C] dark:text-[#92A39B]">Alamat Domisili</dt>
+                <dd className="mt-0.5 text-[#141D19] dark:text-[#EDF2EF]">{focusMember.address}</dd>
+              </div>
+            )}
             {focusMember.occupation && (
               <div>
                 <dt className="text-xs text-[#64736C] dark:text-[#92A39B]">Profesi / Aktivitas</dt>
@@ -848,10 +1109,10 @@ export function FamilyTreeView({
                 </div>
               )}
 
-              {allChildren.length > 0 && (
+              {directChildren.length > 0 && (
                 <div>
-                  <span className="text-[#64736C] dark:text-[#92A39B]">Anak ({allChildren.length}): </span>
-                  {allChildren.map((c, idx) => (
+                  <span className="text-[#64736C] dark:text-[#92A39B]">Anak ({directChildren.length}): </span>
+                  {directChildren.map((c, idx) => (
                     <span key={c.id}>
                       {idx > 0 && ', '}
                       <button

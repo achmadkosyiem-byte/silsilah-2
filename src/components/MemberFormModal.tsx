@@ -2,22 +2,37 @@ import React, { useState, useEffect } from 'react';
 import { X } from 'lucide-react';
 import type { Member, Region, AccountUser, LineageSide, Gender, VerificationStatus } from '../types.ts';
 
+export interface MemberRelationPreset {
+  mode: 'child' | 'spouse' | 'parent';
+  targetMemberId: string;
+  targetMemberName: string;
+  fatherId?: string | null;
+  motherId?: string | null;
+  spouseId?: string | null;
+  lockedGender?: Gender;
+  generation?: number;
+  regionId?: string;
+  lineageSide?: LineageSide;
+}
+
+export type MemberSavePayload = Partial<Member> & { linkAsParentOfId?: string };
+
 interface MemberFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   editingMember: Member | null;
-  presetParent?: { fatherId?: string | null; motherId?: string | null; generation?: number; regionId?: string };
+  presetRelation?: MemberRelationPreset;
   members: Member[];
   regions: Region[];
   currentUser: AccountUser | null;
-  onSave: (payload: Partial<Member>, editingId?: string) => Promise<void>;
+  onSave: (payload: MemberSavePayload, editingId?: string) => Promise<void>;
 }
 
 export function MemberFormModal({
   isOpen,
   onClose,
   editingMember,
-  presetParent,
+  presetRelation,
   members,
   regions,
   currentUser,
@@ -43,6 +58,11 @@ export function MemberFormModal({
   const [verificationStatus, setVerificationStatus] = useState<VerificationStatus>('terverifikasi');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const isSpousePreset = !editingMember && presetRelation?.mode === 'spouse';
+  const isParentPreset = !editingMember && presetRelation?.mode === 'parent';
+  const isChildPreset = !editingMember && presetRelation?.mode === 'child';
+  const lockedGender = !editingMember ? presetRelation?.lockedGender : undefined;
 
   useEffect(() => {
     if (!isOpen) return;
@@ -70,19 +90,26 @@ export function MemberFormModal({
       const defaultRegion =
         currentUser?.role === 'koordinator_wilayah' && currentUser.regionId
           ? currentUser.regionId
-          : presetParent?.regionId || regions[0]?.id || '';
+          : presetRelation?.regionId || regions[0]?.id || '';
       setFullName('');
       setNickname('');
-      setGender('L');
-      setBirthYear(String(new Date().getFullYear() - 25));
+      setGender(presetRelation?.lockedGender || 'L');
+      setBirthYear(
+        presetRelation?.mode === 'parent'
+          ? String(Math.max(1900, new Date().getFullYear() - 55))
+          : String(new Date().getFullYear() - 25)
+      );
       setBirthPlace('');
       setIsAlive(true);
       setDeathYear('');
-      setGeneration(String(presetParent?.generation || 3));
-      setLineageSide('sendiri');
-      setFatherId(presetParent?.fatherId || '');
-      setMotherId(presetParent?.motherId || '');
-      setSpouseId('');
+      setGeneration(String(presetRelation?.generation || 3));
+      setLineageSide(
+        presetRelation?.lineageSide ||
+          (presetRelation?.mode === 'spouse' ? 'menantu' : 'sendiri')
+      );
+      setFatherId(presetRelation?.fatherId || '');
+      setMotherId(presetRelation?.motherId || '');
+      setSpouseId(presetRelation?.spouseId || '');
       setRegionId(defaultRegion);
       setOccupation('');
       setPhone('');
@@ -92,7 +119,7 @@ export function MemberFormModal({
         currentUser?.role === 'anggota' ? 'menunggu' : 'terverifikasi'
       );
     }
-  }, [isOpen, editingMember, presetParent, regions, currentUser]);
+  }, [isOpen, editingMember, presetRelation, regions, currentUser]);
 
   if (!isOpen) return null;
 
@@ -106,6 +133,32 @@ export function MemberFormModal({
   const canVerify =
     currentUser?.role === 'admin_pusat' || currentUser?.role === 'koordinator_wilayah';
 
+  const modalTitle = editingMember
+    ? 'Perbarui Profil Anggota'
+    : isSpousePreset
+    ? lockedGender === 'L'
+      ? 'Tambah Suami'
+      : 'Tambah Istri'
+    : isParentPreset
+    ? 'Tambah Orang Tua'
+    : isChildPreset
+    ? 'Tambah Anak'
+    : 'Tambah Anggota Keluarga';
+
+  const submitLabel = saving
+    ? 'Menyimpan...'
+    : editingMember
+    ? 'Simpan Perubahan'
+    : isSpousePreset
+    ? lockedGender === 'L'
+      ? 'Simpan Suami'
+      : 'Simpan Istri'
+    : isParentPreset
+    ? 'Simpan Orang Tua'
+    : isChildPreset
+    ? 'Simpan Anak'
+    : 'Tambah Anggota';
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!fullName.trim()) {
@@ -115,29 +168,30 @@ export function MemberFormModal({
     setSaving(true);
     setError('');
     try {
-      await onSave(
-        {
-          fullName: fullName.trim(),
-          nickname: nickname.trim() || fullName.trim().split(' ')[0],
-          gender,
-          birthYear: Number(birthYear) || new Date().getFullYear(),
-          birthPlace: birthPlace.trim(),
-          isAlive,
-          deathYear: !isAlive && deathYear ? Number(deathYear) : undefined,
-          generation: Math.max(1, Number(generation) || 1),
-          lineageSide,
-          fatherId: fatherId || null,
-          motherId: motherId || null,
-          spouseId: spouseId || null,
-          regionId,
-          occupation: occupation.trim(),
-          phone: phone.trim(),
-          address: address.trim(),
-          bio: bio.trim(),
-          verificationStatus,
-        },
-        editingMember?.id
-      );
+      const payload: MemberSavePayload = {
+        fullName: fullName.trim(),
+        nickname: nickname.trim() || fullName.trim().split(' ')[0],
+        gender: lockedGender || gender,
+        birthYear: Number(birthYear) || new Date().getFullYear(),
+        birthPlace: birthPlace.trim(),
+        isAlive,
+        deathYear: !isAlive && deathYear ? Number(deathYear) : undefined,
+        generation: Math.max(1, Number(generation) || 1),
+        lineageSide,
+        fatherId: fatherId || null,
+        motherId: motherId || null,
+        spouseId: isSpousePreset ? presetRelation.targetMemberId : spouseId || null,
+        regionId,
+        occupation: occupation.trim(),
+        phone: phone.trim(),
+        address: address.trim(),
+        bio: bio.trim(),
+        verificationStatus,
+      };
+      if (isParentPreset && presetRelation?.targetMemberId) {
+        payload.linkAsParentOfId = presetRelation.targetMemberId;
+      }
+      await onSave(payload, editingMember?.id);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan data anggota.');
@@ -151,17 +205,29 @@ export function MemberFormModal({
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-[2px] p-4"
       role="dialog"
       aria-modal="true"
-      aria-label={editingMember ? 'Edit Profil Anggota' : 'Tambah Anggota Keluarga'}
+      aria-label={modalTitle}
     >
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col bg-white dark:bg-[#151D1A] border border-[#DFE5E2] dark:border-[#26332E] rounded-2xl shadow-xl overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E6ECE9] dark:border-[#23302B] shrink-0">
-          <h2 className="font-display text-lg font-semibold text-[#141D19] dark:text-[#EDF2EF]">
-            {editingMember ? 'Perbarui Profil Anggota' : 'Tambah Anggota Keluarga'}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="font-display text-lg font-semibold text-[#141D19] dark:text-[#EDF2EF]">
+              {modalTitle}
+            </h2>
+            {!editingMember && presetRelation && (
+              <p className="text-xs text-[#14533C] dark:text-[#86C3A9] mt-0.5 truncate">
+                {isSpousePreset &&
+                  `Otomatis tertaut sebagai ${lockedGender === 'L' ? 'suami' : 'istri'} dari ${presetRelation.targetMemberName}`}
+                {isParentPreset &&
+                  `Otomatis ditautkan sebagai ${gender === 'L' ? 'ayah' : 'ibu'} dari ${presetRelation.targetMemberName}`}
+                {isChildPreset &&
+                  `Otomatis ditautkan sebagai anak dari ${presetRelation.targetMemberName}`}
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg text-[#5C6B64] hover:bg-[#F1F5F3] dark:hover:bg-[#1F2B26] transition-colors"
+            className="p-1.5 rounded-lg text-[#5C6B64] hover:bg-[#F1F5F3] dark:hover:bg-[#1F2B26] transition-colors shrink-0"
             aria-label="Tutup"
           >
             <X className="w-4 h-4" />
@@ -190,6 +256,19 @@ export function MemberFormModal({
               />
             </div>
 
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
+                Alamat Domisili
+              </label>
+              <input
+                type="text"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                placeholder="Ditampilkan pada kartu pohon silsilah (mis. Jl. Malioboro No. 12, Yogyakarta)"
+                className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
+              />
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
                 Nama Panggilan
@@ -207,14 +286,20 @@ export function MemberFormModal({
               <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
                 Jenis Kelamin
               </label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value as Gender)}
-                className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
-              >
-                <option value="L">Laki-laki</option>
-                <option value="P">Perempuan</option>
-              </select>
+              {lockedGender ? (
+                <div className="w-full px-3 py-2 rounded-lg border border-[#C6DED1] dark:border-[#2D4F40] bg-[#F1F7F4] dark:bg-[#193026] text-sm font-medium text-[#14533C] dark:text-[#9AD0B6]">
+                  {lockedGender === 'L' ? 'Laki-laki (otomatis)' : 'Perempuan (otomatis)'}
+                </div>
+              ) : (
+                <select
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value as Gender)}
+                  className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
+                >
+                  <option value="L">Laki-laki</option>
+                  <option value="P">Perempuan</option>
+                </select>
+              )}
             </div>
 
             <div>
@@ -273,7 +358,7 @@ export function MemberFormModal({
 
           <div className="pt-4 border-t border-[#E6ECE9] dark:border-[#23302B]">
             <h3 className="text-xs font-semibold text-[#141D19] dark:text-[#EDF2EF] mb-3">
-              Relasi Silsilah & Wilayah Domisili
+              Relasi Silsilah &amp; Wilayah Domisili
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -305,58 +390,68 @@ export function MemberFormModal({
                 </select>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
-                  Ayah Kandung
-                </label>
-                <select
-                  value={fatherId}
-                  onChange={(e) => setFatherId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
-                >
-                  <option value="">— Tidak ditautkan —</option>
-                  {maleCandidates.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} (Gen {m.generation})
-                    </option>
-                  ))}
-                </select>
-              </div>
+              {!isSpousePreset && (
+                <>
+                  <div>
+                    <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
+                      Ayah Kandung
+                    </label>
+                    <select
+                      value={fatherId}
+                      onChange={(e) => setFatherId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
+                    >
+                      <option value="">— Tidak ditautkan —</option>
+                      {maleCandidates.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.fullName} (Gen {m.generation})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
-                  Ibu Kandung
-                </label>
-                <select
-                  value={motherId}
-                  onChange={(e) => setMotherId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
-                >
-                  <option value="">— Tidak ditautkan —</option>
-                  {femaleCandidates.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} (Gen {m.generation})
-                    </option>
-                  ))}
-                </select>
-              </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
+                      Ibu Kandung
+                    </label>
+                    <select
+                      value={motherId}
+                      onChange={(e) => setMotherId(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
+                    >
+                      <option value="">— Tidak ditautkan —</option>
+                      {femaleCandidates.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.fullName} (Gen {m.generation})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
                   Pasangan (Suami / Istri)
                 </label>
-                <select
-                  value={spouseId}
-                  onChange={(e) => setSpouseId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
-                >
-                  <option value="">— Belum / Tidak ada —</option>
-                  {spouseCandidates.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.fullName} ({m.lineageSide})
-                    </option>
-                  ))}
-                </select>
+                {isSpousePreset ? (
+                  <div className="w-full px-3 py-2 rounded-lg border border-[#C6DED1] dark:border-[#2D4F40] bg-[#F1F7F4] dark:bg-[#193026] text-sm font-medium text-[#14533C] dark:text-[#9AD0B6] truncate">
+                    {presetRelation.targetMemberName} (otomatis tertaut)
+                  </div>
+                ) : (
+                  <select
+                    value={spouseId}
+                    onChange={(e) => setSpouseId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
+                  >
+                    <option value="">— Belum / Tidak ada —</option>
+                    {spouseCandidates.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.fullName} ({m.lineageSide})
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
@@ -407,7 +502,7 @@ export function MemberFormModal({
             </div>
 
             {canVerify && (
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
                   Status Verifikasi Koordinator
                 </label>
@@ -422,18 +517,6 @@ export function MemberFormModal({
                 </select>
               </div>
             )}
-
-            <div className={canVerify ? '' : 'sm:col-span-2'}>
-              <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
-                Alamat Domisili
-              </label>
-              <input
-                type="text"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-[#D4DDD8] dark:border-[#2D3C36] bg-white dark:bg-[#101614] text-sm focus:outline-none focus:ring-2 focus:ring-[#14533C]/25 focus:border-[#14533C]"
-              />
-            </div>
 
             <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-[#4A5952] dark:text-[#A4B3AC] mb-1">
@@ -461,7 +544,7 @@ export function MemberFormModal({
               disabled={saving}
               className="px-5 py-2 rounded-lg bg-[#14533C] hover:bg-[#114431] disabled:opacity-60 text-white text-sm font-medium transition-colors"
             >
-              {saving ? 'Menyimpan...' : editingMember ? 'Simpan Perubahan' : 'Tambah Anggota'}
+              {submitLabel}
             </button>
           </div>
         </form>

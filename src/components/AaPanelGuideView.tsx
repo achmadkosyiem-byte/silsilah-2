@@ -211,14 +211,21 @@ export function AaPanelGuideView() {
         </div>
 
         <div className="flex flex-col sm:flex-row lg:flex-col gap-2.5 shrink-0">
+          <a
+            href="/api/export/php-zip"
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#14533C] hover:bg-[#114431] text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+          >
+            <FolderArchive className="w-4 h-4" />
+            <span>Unduh Aplikasi PHP (.zip)</span>
+          </a>
           <button
             type="button"
             disabled={downloading}
             onClick={handleDownloadZip}
-            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#14533C] hover:bg-[#114431] disabled:opacity-60 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-[#C9D6CE] dark:border-[#2E4239] text-[#14533C] dark:text-[#96CEB4] hover:bg-[#F1F7F4] dark:hover:bg-[#1A2D25] disabled:opacity-60 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
           >
-            <FolderArchive className="w-4 h-4" />
-            <span>{downloading ? 'Menyiapkan ZIP...' : 'Unduh Paket Deploy (.zip)'}</span>
+            <FileCode2 className="w-3.5 h-3.5" />
+            <span>{downloading ? 'Menyiapkan...' : 'Paket Konfig & Laravel (.zip)'}</span>
           </button>
           <button
             type="button"
